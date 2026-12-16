@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {lastExerciseLog,validateWeight,nextWeight,appendSet,remainingSeconds,shouldStartRest} from '../src/services/workoutRules.mjs';
+const exercise={id:'rosca-martelo',name:'Rosca martelo',group:'Bíceps',sets:3,min:6,max:8};
+const active=()=>({id:'s1',kind:'A',startedAt:'2026-12-16T10:00:00.000Z',logs:[]});
+const input={weightKg:18,reps:8};
+const time='2026-12-16T10:01:00.000Z';
+test('CT01: histórico vazio retorna null',()=>assert.equal(lastExerciseLog([],exercise.id),null));
+test('CT02: recupera última série pela data, independentemente da ordem das sessões',()=>{
+ const old={...active(),logs:[{exerciseId:exercise.id,completedAt:'2026-12-14T10:00:00Z',weightKg:16,reps:8}]};
+ const recent={...active(),logs:[{exerciseId:exercise.id,completedAt:'2026-12-16T10:00:00Z',weightKg:18,reps:6}]};
+ assert.equal(lastExerciseLog([recent,old],exercise.id)?.weightKg,18);
+});
+test('CT03: peso zero e decimal são válidos',()=>{assert.equal(validateWeight('0'),true);assert.equal(validateWeight('20,5'),true);assert.equal(validateWeight('9999'),true)});
+test('CT04: rejeita peso negativo, vazio, acima do limite e texto',()=>{for(const x of ['','-1','10000','abc','Infinity'])assert.equal(validateWeight(x),false)});
+test('CT05: atualização de carga não modifica o objeto anterior',()=>{const w={'rosca-martelo':18};const changed=nextWeight(w,exercise.id,'20,5');assert.equal(changed[exercise.id],20.5);assert.equal(w[exercise.id],18)});
+test('CT06: séries preservam carga e numeração',()=>{const one=appendSet(active(),exercise,input,time,'log1');const two=appendSet(one,exercise,{weightKg:20,reps:6},time,'log2');assert.deepEqual(two.logs.map(l=>[l.setNumber,l.weightKg,l.reps]),[[1,18,8],[2,20,6]]);assert.equal(one.logs.length,1)});
+test('CT07: impede ultrapassar o número planejado',()=>{let s=active();for(let i=1;i<=3;i++)s=appendSet(s,exercise,input,time,'log'+i);assert.throws(()=>appendSet(s,exercise,input,time,'log4'),/concluídas/)});
+test('CT08: impede ID duplicado',()=>{const s=appendSet(active(),exercise,input,time,'log1');assert.throws(()=>appendSet(s,exercise,input,time,'log1'),/duplicado/)});
+test('CT09: cardio registra duração e não carga',()=>{const cardio={...exercise,id:'cardio',cardio:true,sets:1};const s=appendSet(active(),cardio,{durationSeconds:1800},time,'c1');assert.equal(s.logs[0].durationSeconds,1800);assert.equal(s.logs[0].weightKg,null);assert.equal(s.logs[0].reps,null)});
+test('CT10: tempo de descanso usa relógio absoluto',()=>{assert.equal(remainingSeconds(100_000,10_000),90);assert.equal(remainingSeconds(100_000,100_000),0);assert.equal(remainingSeconds(100_000,120_000),0)});
+test('CT11: descanso só entre séries de força',()=>{assert.equal(shouldStartRest(exercise,1),true);assert.equal(shouldStartRest(exercise,3),false);assert.equal(shouldStartRest({...exercise,cardio:true},1),false)});
+test('CT12: não altera sessão original ao registrar',()=>{const before=active();const after=appendSet(before,exercise,input,time,'log1');assert.equal(before.logs.length,0);assert.equal(after.logs.length,1)});
